@@ -14,7 +14,7 @@ daemon:
 
   # TCP connection settings
   tcp:
-    receive_timeout: 60     # seconds to wait for next MLLP frame before closing
+    receive_timeout: 86400     # seconds to wait for next MLLP frame before closing
     buffer_size: 65536      # bytes per TCP read
 
   # Odoo XML-RPC retry settings
