@@ -9,8 +9,41 @@ authenticate — required for Odoo 17 API key auth to work. The JSON-RPC
 import logging
 import time
 import xmlrpc.client
+from urllib.parse import urlparse
 
 logger = logging.getLogger(__name__)
+
+ODOO_UNREACHABLE_ERRORS = (ConnectionError, TimeoutError, OSError, xmlrpc.client.ProtocolError)
+
+
+class TimeoutTransport(xmlrpc.client.Transport):
+
+    def __init__(self, timeout):
+        super().__init__()
+        self.timeout = timeout
+
+    def make_connection(self, host):
+        connection = super().make_connection(host)
+        connection.timeout = self.timeout
+        return connection
+
+
+class SafeTimeoutTransport(xmlrpc.client.SafeTransport):
+
+    def __init__(self, timeout):
+        super().__init__()
+        self.timeout = timeout
+
+    def make_connection(self, host):
+        connection = super().make_connection(host)
+        connection.timeout = self.timeout
+        return connection
+
+
+def build_transport(url, timeout):
+    if urlparse(url).scheme == "https":
+        return SafeTimeoutTransport(timeout)
+    return TimeoutTransport(timeout)
 
 
 class OdooClient:
@@ -28,8 +61,14 @@ class OdooClient:
         self.timeout = timeout
 
         self._uid = None
-        self._common = xmlrpc.client.ServerProxy("%s/xmlrpc/2/common" % self.url, allow_none=True)
-        self._models = xmlrpc.client.ServerProxy("%s/xmlrpc/2/object" % self.url, allow_none=True)
+        self._common = xmlrpc.client.ServerProxy(
+            "%s/xmlrpc/2/common" % self.url, allow_none=True,
+            transport=build_transport(self.url, self.timeout),
+        )
+        self._models = xmlrpc.client.ServerProxy(
+            "%s/xmlrpc/2/object" % self.url, allow_none=True,
+            transport=build_transport(self.url, self.timeout),
+        )
 
     @property
     def auth_password(self):
@@ -43,6 +82,8 @@ class OdooClient:
         )
         try:
             uid = self._common.authenticate(self.db, self.login, self.auth_password, {"interactive": False})
+        except ODOO_UNREACHABLE_ERRORS as e:
+            raise OdooUnavailableError("Odoo unreachable during authentication: %s" % e)
         except Exception as e:
             raise OdooRPCError("XML-RPC authentication failed: %s" % e)
 
@@ -83,7 +124,7 @@ class OdooClient:
                     if attempt < self.max_retries:
                         continue
                 raise OdooRPCError("XML-RPC fault: %s" % e.faultString)
-            except (ConnectionError, TimeoutError, OSError) as e:
+            except ODOO_UNREACHABLE_ERRORS as e:
                 logger.warning(
                     "Odoo RPC attempt %d/%d failed (transient): %s",
                     attempt, self.max_retries, e,
@@ -91,7 +132,7 @@ class OdooClient:
                 if attempt < self.max_retries:
                     time.sleep(self.retry_delay * attempt)
                 else:
-                    raise
+                    raise OdooUnavailableError("Odoo unreachable: %s" % e)
 
     def load_machines(self):
         """Load all active dnd.lis.machine records from Odoo."""
@@ -141,6 +182,8 @@ class OdooClient:
                     }],
                 )
             logger.info("Saved %d image(s) to log_id=%s", len(images), log_id)
+        except OdooUnavailableError:
+            raise
         except Exception as e:
             logger.error("Failed to save images for log_id=%s: %s", log_id, e)
 
@@ -158,6 +201,8 @@ class OdooClient:
                 vals["sample_barcode"] = sample_barcode
             log_id = self.call("dnd.lis.result.log", "create", args=[vals])
             logger.info("Error log created: id=%s", log_id)
+        except OdooUnavailableError:
+            raise
         except Exception as e:
             logger.error("Failed to create error log in Odoo: %s", e)
 
@@ -179,3 +224,7 @@ class OdooRPCError(Exception):
     def __init__(self, message, error_data=None):
         super().__init__(message)
         self.error_data = error_data or {}
+
+
+class OdooUnavailableError(OdooRPCError):
+    pass

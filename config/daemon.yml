@@ -12,6 +12,15 @@ daemon:
   # How often to reload machine config from Odoo (seconds)
   machine_refresh_interval: 300
 
+  allowed_networks:
+    - 192.9.101.0/24
+    - 127.0.0.0/8
+    - 172.16.0.0/12
+
+  spool_dir: logs/spool
+
+  forward_retry_interval: 30
+
   # TCP connection settings
   tcp:
     receive_timeout: 86400     # seconds to wait for next MLLP frame before closing
@@ -47,3 +56,8 @@ hl7:
     units_field: 6          # OBX-6: Units                   e.g. "10*3/uL"
     ref_range_field: 7      # OBX-7: Reference Range         e.g. "4.0-11.0"
     abnormal_flag_field: 8  # OBX-8: Abnormal Flags          N / H / L / HH / LL
+
+    ignored_observation_markers:
+      - "Histogram."
+      - "Scattergram."
+      - "-IM^"

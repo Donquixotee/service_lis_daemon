@@ -1,80 +1,73 @@
-# LIS Daemon — ASTM E1394 Result Receiver for Odoo HMS
+# LIS Daemon — HL7 result receiver for Odoo HMS
 
-Standalone service that receives lab test results from **Mindray machines** (BS-240Pro, BC-series) via ASTM E1394 over TCP/IP, and auto-links them to Odoo lab request critearea.
+Standalone service that receives lab results from Mindray analyzers over HL7 v2.3.1 / MLLP (TCP) and forwards them to Odoo (`dnd_lab_lis_connector`) over XML-RPC.
 
 ## Architecture
 
 ```
-Mindray Machine ──TCP/ASTM──> LIS Daemon ──JSON-RPC──> Odoo (dnd_lab_lis_connector)
-     (port 5001/5002)            (Docker)              (action_receive_result)
+Analyzer ──HL7/MLLP (analyzer is the TCP client)──> lis-daemon ──XML-RPC──> Odoo
+                                                       │
+                                                  logs/spool/  (message kept until Odoo has it)
 ```
 
-## Quick Start
+| Port | Analyzer |
+|---|---|
+| 5001 | BS-240Pro (biochemistry) |
+| 5002 | BC-780 (hematology) |
+| 5003 | CL-1200i (immunology) |
 
-### 1. Configure Environment
+## Message flow
+
+1. The analyzer connects to its port. Connections from outside `allowed_networks` are closed immediately.
+2. The machine is identified by the **port** it connected to (`port_receive` on `dnd.lis.machine`), then by source IP, then by MSH-3.
+3. Each MLLP frame is written to `logs/spool/` **before** the ACK is sent.
+4. A single forwarder sends spooled messages to Odoo (`action_receive_result` per OBX result) and deletes the file once delivered. If Odoo is unreachable, the file stays and delivery is retried every `forward_retry_interval` seconds, resuming at the first result not yet delivered.
+5. Messages from an unidentified machine, unparsable messages and messages without results are stored in Odoo as `error` result logs.
+
+Connections stay open (`tcp.receive_timeout`, default 86400 s): the analyzers keep a permanent connection.
+
+## Configuration
+
+Environment (`.env`, see `.env.example`): `ODOO_URL`, `ODOO_DB`, `ODOO_USER_LOGIN`, `ODOO_API_KEY` or `ODOO_PASSWORD`, `LIS_LOG_LEVEL`, `DOCKER_NETWORK_EXTERNAL`, `DOCKER_NETWORK`.
+
+`config/daemon.yml`:
+
+| Key | Purpose |
+|---|---|
+| `daemon.listen_ports` | Ports to listen on |
+| `daemon.allowed_networks` | Source networks allowed to connect (empty = all) |
+| `daemon.spool_dir` | Spool directory (inside the mounted `logs/` volume) |
+| `daemon.forward_retry_interval` | Seconds between delivery attempts while Odoo is down |
+| `daemon.tcp.receive_timeout` | Idle seconds before a connection is closed |
+| `hl7.obx.ignored_observation_markers` | OBX-3 markers of NM lines that are not results (BC-780 histogram/scattergram metadata, `-IM` suspicion flags) |
+
+In Odoo, each `dnd.lis.machine` needs `port_receive` set to its port and `ip_address` set to the **analyzer's own IP** (the sender, not the server).
+
+## Run
 
 ```bash
 cp .env.example .env
-# Edit .env with your Odoo URL, DB, and API key
-```
-
-### 2. Review ASTM Config
-
-```bash
-# Adjust field positions if needed (usually not required for Mindray)
-vim config/daemon.yml
-```
-
-### 3. Run
-
-```bash
-docker compose up -d
+docker compose up -d --build
 docker compose logs -f lis-daemon
 ```
 
-### 4. Add More Machines
+Source code is copied into the image: after a code change, rebuild with `docker compose up -d --build`. A change limited to `config/daemon.yml` only needs `docker compose restart lis-daemon`.
 
-1. Create `dnd.lis.machine` record in Odoo (Settings > Laboratory > LIS Integration > Machines)
-2. Fill test code mappings
-3. Add port to `.env`: `LIS_PORT_3=5003`
-4. Add port to `docker-compose.yml`: `'${LIS_PORT_3}:${LIS_PORT_3}'`
-5. `docker compose up -d --force-recreate`
-6. Open firewall port
-
-## Running Without Docker
+## Tests
 
 ```bash
 pip install -r requirements.txt
-cp .env.example .env
-# Edit .env
-export $(cat .env | xargs)
-python -m src.main
+python -m unittest discover -s tests -t . -v
 ```
+
+`tests/fixtures/bc780_cbc.hl7` is a real BC-780 message (no patient data).
 
 ## Troubleshooting
 
 | Issue | Check |
 |---|---|
-| `Authentication failed` | Verify ODOO_API_KEY or ODOO_PASSWORD in .env |
-| `No active machines found` | Create dnd.lis.machine records in Odoo and set active=True |
-| Results showing as `unmatched` | Check dnd.lis.machine.test.map — parameter_name must match exactly |
-| Connection timeout | Verify machine IP and port, check firewall rules |
-
-## File Structure
-
-```
-service_lis_daemon/
-├── Dockerfile
-├── docker-compose.yml
-├── .env.example
-├── requirements.txt
-├── config/
-│   └── daemon.yml          # ASTM field positions + timeouts
-├── src/
-│   ├── __init__.py
-│   ├── main.py             # Entry point
-│   ├── lis_daemon.py        # Async TCP server
-│   ├── astm_parser.py       # ASTM E1394 parser
-│   └── odoo_client.py       # JSON-RPC client
-└── README.md
-```
+| `Unidentified machine ... on port N` | `port_receive` of the machine record in Odoo |
+| `Port N belongs to X but connection comes from IP` | The analyzer IP changed: update `ip_address` in Odoo |
+| `Odoo unreachable, N message(s) waiting in spool` | Odoo container / `ODOO_URL`; messages are delivered automatically when Odoo is back |
+| Results `unmatched` in Odoo | The sample ID on the analyzer is not an Odoo sample (`LS###`) |
+| Analyzer shows "Impossible de connecter le serveur LIS" | Host IP/port in the analyzer LIS settings (server is 192.9.101.200) |

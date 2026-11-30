@@ -17,6 +17,7 @@ import yaml
 from .odoo_client import OdooClient
 from .hl7_parser import HL7Parser
 from .lis_daemon import LisDaemon
+from .spool import MessageSpool
 
 logger = logging.getLogger("lis_daemon")
 
@@ -104,7 +105,8 @@ def main():
     )
 
     parser = HL7Parser(hl7_config)
-    daemon = LisDaemon(odoo_client, parser, daemon_config)
+    spool = MessageSpool(daemon_config.get("spool_dir", "logs/spool"))
+    daemon = LisDaemon(odoo_client, parser, daemon_config, spool)
 
     # --- Run async event loop ---
     loop = asyncio.new_event_loop()

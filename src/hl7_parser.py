@@ -40,6 +40,7 @@ class HL7Parser:
         self.obx_unit  = obx.get("units_field", 6)
         self.obx_range = obx.get("ref_range_field", 7)
         self.obx_flag  = obx.get("abnormal_flag_field", 8)
+        self.ignored_observation_markers = tuple(obx.get("ignored_observation_markers", []))
 
     # ------------------------------------------------------------------
     # Public API
@@ -99,6 +100,9 @@ class HL7Parser:
                 data_type = self._get(fields, self.obx_type).strip()
                 obs_id    = self._get(fields, self.obx_id)
 
+                if data_type == "NM" and self._is_ignored_observation(obs_id):
+                    continue
+
                 if data_type == "NM":
                     test_code = self._extract_nm_code(obs_id)
                     value     = self._clean_value(self._get(fields, self.obx_value))
@@ -142,6 +146,9 @@ class HL7Parser:
             return v if v is not None else default
         except (IndexError, TypeError):
             return default
+
+    def _is_ignored_observation(self, obs_id):
+        return any(marker in obs_id for marker in self.ignored_observation_markers)
 
     def _extract_nm_code(self, obs_id):
         """Return human-readable code from OBX-3.
