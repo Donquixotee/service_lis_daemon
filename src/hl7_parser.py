@@ -19,6 +19,9 @@ logger = logging.getLogger(__name__)
 MLLP_START = b"\x0b"
 MLLP_END   = b"\x1c\x0d"
 
+MINDRAY_NO_RESULT_VALUE = -268435455
+NO_RESULT_PLACEHOLDERS = ("", "****")
+
 
 class HL7Parser:
     """Parse HL7 v2.x ORU^R01 messages into structured dicts."""
@@ -110,7 +113,7 @@ class HL7Parser:
                     ref_range = self._clean_ref_range(self._get(fields, self.obx_range))
                     flags     = self._clean_flag(self._get(fields, self.obx_flag))
 
-                    if test_code and value not in ("", "****"):
+                    if test_code and self._has_result(value):
                         parsed["results"].append({
                             "test_code":      test_code,
                             "value":          value,
@@ -164,6 +167,14 @@ class HL7Parser:
         if len(parts) >= 2 and parts[1]:
             return parts[1]
         return parts[0] if parts[0] else ""
+
+    def _has_result(self, value):
+        if value in NO_RESULT_PLACEHOLDERS:
+            return False
+        try:
+            return float(value) != MINDRAY_NO_RESULT_VALUE
+        except ValueError:
+            return True
 
     def _clean_value(self, raw):
         """Normalise French decimal comma to dot: '11,10' → '11.10'."""

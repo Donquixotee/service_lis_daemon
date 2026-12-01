@@ -81,6 +81,21 @@ class HL7ParserTest(unittest.TestCase):
         parsed = HL7Parser({}).parse_message(BC780_MESSAGE)
         self.assertTrue([r for r in parsed["results"] if "Histogram" in r["test_code"]])
 
+    def test_mindray_no_result_value_is_dropped(self):
+        message = "\r".join([
+            "MSH|^~\\&|Mindray|BS-240Pro|||20261201114828||ORU^R01|7|P|2.3.1",
+            "OBR|1|LS100|7",
+            "OBX|1|NM|1^UREA^||-268435455.000000|g/L|-|N|||F",
+            "OBX|2|NM|2^GLU-BIO^||-268435455|g/L|-|N|||F",
+            "OBX|3|NM|3^CREAT^||12,5|mg/L|-|N|||F",
+            "OBX|4|NM|4^CRP-IP^||****|mg/L|-|N|||F",
+        ])
+        parsed = HL7Parser({}).parse_message(message)
+        self.assertEqual(
+            [(result["test_code"], result["value"]) for result in parsed["results"]],
+            [("CREAT", "12.5")],
+        )
+
 
 class MessageSpoolTest(unittest.TestCase):
 
