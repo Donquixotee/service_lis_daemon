@@ -10,6 +10,7 @@ from .hl7_parser import MLLP_START, MLLP_END
 from .odoo_client import OdooUnavailableError
 
 logger = logging.getLogger(__name__)
+RECEIVED_PREVIEW_BYTES = 120
 
 DEFAULT_LISTEN_PORTS = [5001, 5002, 5003]
 DEFAULT_FORWARD_RETRY_INTERVAL = 30
@@ -164,11 +165,18 @@ class LisDaemon:
                     logger.info("Connection closed by %s", client_ip)
                     break
 
+                logger.info(
+                    "Received %d bytes from %s on port %d (in frame: %s): %r",
+                    len(data), client_ip, local_port, in_message, bytes(data[:RECEIVED_PREVIEW_BYTES]),
+                )
+                unframed_bytes = bytearray()
                 for byte in data:
                     if byte == MLLP_START[0]:
                         buffer = bytearray()
                         in_message = True
-                    elif in_message:
+                    elif not in_message:
+                        unframed_bytes.append(byte)
+                    else:
                         buffer.append(byte)
                         if buffer[-2:] == MLLP_END:
                             raw_text = buffer[:-2].decode("utf-8", errors="replace")
@@ -176,6 +184,12 @@ class LisDaemon:
                             in_message = False
                             machine = self._identify_from_message(machine, raw_text, local_port, client_ip)
                             await self._accept_message(writer, raw_text, machine, local_port, client_ip)
+
+                if unframed_bytes:
+                    logger.warning(
+                        "Ignored %d bytes outside an MLLP frame from %s on port %d: %r",
+                        len(unframed_bytes), client_ip, local_port, bytes(unframed_bytes[:RECEIVED_PREVIEW_BYTES]),
+                    )
 
         except Exception as e:
             logger.error("Error on connection from %s: %s", client_ip, e)
