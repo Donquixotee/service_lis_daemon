@@ -30,6 +30,8 @@ class FakeOdooClient:
         self.sent_results = []
         self.error_logs = []
         self.statuses = []
+        self.host_queries = []
+        self.host_query_orders = {}
         self.machines = [
             {"id": 2, "name": "Mindray BC-780", "machine_type": "hematology",
              "ip_address": "192.9.101.72", "port_receive": TEST_PORT},
@@ -61,6 +63,11 @@ class FakeOdooClient:
 
     def set_machine_status(self, machine_id, status, last_seen=None):
         self.statuses.append((machine_id, status))
+
+    def get_host_query_order(self, machine_id, sample_barcode):
+        self._ensure_reachable()
+        self.host_queries.append((machine_id, sample_barcode))
+        return self.host_query_orders.get(sample_barcode, {"found": False})
 
 
 class HL7ParserTest(unittest.TestCase):
@@ -120,7 +127,7 @@ class MessageSpoolTest(unittest.TestCase):
             self.assertEqual(os.listdir(directory), [])
 
 
-class DaemonEndToEndTest(unittest.IsolatedAsyncioTestCase):
+class RunningDaemonTestCase(unittest.IsolatedAsyncioTestCase):
 
     async def asyncSetUp(self):
         self.spool_directory = tempfile.TemporaryDirectory()
@@ -155,6 +162,9 @@ class DaemonEndToEndTest(unittest.IsolatedAsyncioTestCase):
             if asyncio.get_running_loop().time() > deadline:
                 self.fail("condition not reached in time")
             await asyncio.sleep(0.05)
+
+
+class DaemonEndToEndTest(RunningDaemonTestCase):
 
     def expected_result_count(self):
         return len(self.parser.parse_message(BC780_MESSAGE)["results"])

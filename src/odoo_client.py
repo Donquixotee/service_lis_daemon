@@ -164,6 +164,14 @@ class OdooClient:
             },
         )
 
+    def get_host_query_order(self, machine_id, sample_barcode):
+        return self.call(
+            "acs.laboratory.request",
+            "lis_get_host_query_order",
+            args=[],
+            kwargs={"machine_id": machine_id, "sample_barcode": sample_barcode},
+        )
+
     def save_images(self, log_id, images):
         """Create dnd.lis.result.image records for a result log. Never raises."""
         if not images or not log_id:

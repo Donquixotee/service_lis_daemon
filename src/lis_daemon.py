@@ -7,6 +7,13 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 
 from .hl7_parser import MLLP_START, MLLP_END
+from .host_query import (
+    build_order_response,
+    build_query_ack,
+    is_analyzer_ack,
+    is_host_query,
+    parse_host_query,
+)
 from .odoo_client import OdooUnavailableError
 
 logger = logging.getLogger(__name__)
@@ -183,7 +190,7 @@ class LisDaemon:
                             buffer = bytearray()
                             in_message = False
                             machine = self._identify_from_message(machine, raw_text, local_port, client_ip)
-                            await self._accept_message(writer, raw_text, machine, local_port, client_ip)
+                            await self._dispatch_message(writer, raw_text, machine, local_port, client_ip)
 
                 if unframed_bytes:
                     logger.warning(
@@ -216,6 +223,40 @@ class LisDaemon:
                 client_ip, local_port, sending_app,
             )
         return machine
+
+    async def _dispatch_message(self, writer, raw_text, machine, local_port, client_ip):
+        if is_analyzer_ack(raw_text):
+            return
+        if is_host_query(raw_text):
+            await self._answer_host_query(writer, raw_text, machine)
+            return
+        await self._accept_message(writer, raw_text, machine, local_port, client_ip)
+
+    async def _answer_host_query(self, writer, raw_text, machine):
+        query = parse_host_query(raw_text)
+        order = await self._lookup_host_query_order(machine, query.sample_barcode)
+        order_found = bool(order.get("found"))
+        await self._send_frame(writer, build_query_ack(query, order_found))
+        if order_found:
+            await self._send_frame(writer, build_order_response(query, order))
+        logger.info(
+            "Host query  machine id=%s  barcode=%s  found=%s  request=%s  tests=%s",
+            machine["id"] if machine else None, query.sample_barcode, order_found,
+            order.get("request_name"), order.get("test_codes"),
+        )
+
+    async def _lookup_host_query_order(self, machine, sample_barcode):
+        if not machine or not sample_barcode:
+            return {"found": False}
+        try:
+            return await self._call_odoo(self.odoo_client.get_host_query_order, machine["id"], sample_barcode)
+        except Exception as e:
+            logger.error("Host query lookup failed for barcode=%s: %s", sample_barcode, e)
+            return {"found": False}
+
+    async def _send_frame(self, writer, message_text):
+        writer.write(MLLP_START + message_text.encode("utf-8") + MLLP_END)
+        await writer.drain()
 
     async def _accept_message(self, writer, raw_text, machine, local_port, client_ip):
         self.spool.save(raw_text, client_ip, local_port, machine["id"] if machine else None)
